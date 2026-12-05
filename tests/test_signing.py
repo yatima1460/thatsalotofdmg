@@ -66,6 +66,25 @@ def test_build_needs_source_and_name(tmp_path: Path) -> None:
 
 
 @macos
+@pytest.mark.parametrize("existing_contents", [None, b"previous result"])
+def test_failed_signing_does_not_publish_unsigned_image(tmp_path: Path, existing_contents: bytes | None) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    output = tmp_path / "signed.dmg"
+    if existing_contents is not None:
+        output.write_bytes(existing_contents)
+
+    result = run_cli(source, "-o", output, "--name", "Audit", "--sign", "not-a-real-identity")
+
+    assert result.returncode != 0
+    assert "codesign failed" in result.stderr
+    if existing_contents is not None:
+        assert output.read_bytes() == existing_contents
+    else:
+        assert not output.exists()
+
+
+@macos
 def test_ad_hoc_signature_is_reproducible(tmp_path: Path) -> None:
     """The identifier is the volume name and the hash of the unsigned image, not the file name."""
     source = tmp_path / "source"
