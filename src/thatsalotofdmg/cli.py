@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -436,8 +437,12 @@ def main() -> None:
         command_line.error("the following arguments are required: source, --name")
     try:
         image = build(args, timestamp(args))
-        write_image(args.output, image)
         if args.sign:
-            sign(args.output, args.sign, args.name)
+            with tempfile.TemporaryDirectory() as directory:
+                temporary = Path(directory) / "image.dmg"
+                temporary.write_bytes(image)
+                sign(temporary, args.sign, args.name)
+                image = temporary.read_bytes()
+        write_image(args.output, image)
     except (InputError, OSError, ValueError) as error:
         sys.exit(f"thatsalotofdmg: {error}")

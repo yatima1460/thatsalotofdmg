@@ -68,7 +68,8 @@ SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) uvx --from git+https://github.com/s
 On macOS and Linux, source and added-file paths (`--file`, `--volume-icon`, `--background`) and
 output parent directories cannot contain symbolic links. Symlinks inside the source folder are
 stored as links; their targets are not copied into the image. An existing output symlink is
-replaced, not followed. The macOS system aliases `/var`, `/tmp`, and `/etc` are accepted.
+replaced, not followed. The macOS system aliases `/var`, `/tmp`, and `/etc` are accepted. When
+signing fails, the output is left untouched.
 
 `example/build.sh` builds a small example image. The Example workflow builds it on macOS and Linux
 and checks that both images are identical.
