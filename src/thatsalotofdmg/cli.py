@@ -7,6 +7,7 @@ import errno
 import hashlib
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -394,6 +395,32 @@ def sign(image: Path, identity: str, name: str) -> None:
         raise InputError(f"codesign failed for {image}")
 
 
+def write_image(output: Path, image: bytes) -> None:
+    """Writes atomically on macOS and Linux, replacing an output symlink rather than following it."""
+    if os.name == "nt":
+        output.write_bytes(image)
+        return
+    directory_fd = open_path(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+    temporary = f".thatsalotofdmg-{secrets.token_hex(12)}.tmp"
+    try:
+        try:
+            previous = os.stat(output.name, dir_fd=directory_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            previous = None
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory_fd)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                if previous is not None and stat.S_ISREG(previous.st_mode):
+                    os.fchmod(stream.fileno(), stat.S_IMODE(previous.st_mode))
+                stream.write(image)
+            os.replace(temporary, output.name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporary, dir_fd=directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
 def main() -> None:
     command_line = parser()
     args = command_line.parse_args()
@@ -401,15 +428,15 @@ def main() -> None:
         if args.source or args.name or args.sign:
             command_line.error("--unsign only takes -o")
         try:
-            args.output.write_bytes(udif.unsigned(args.unsign.read_bytes()))
-        except ValueError as error:
-            sys.exit(f"thatsalotofdmg: {args.unsign}: {error}")
+            write_image(args.output, udif.unsigned(args.unsign.read_bytes()))
+        except (InputError, OSError, ValueError) as error:
+            sys.exit(f"thatsalotofdmg: {error}")
         return
     if args.source is None or args.name is None:
         command_line.error("the following arguments are required: source, --name")
     try:
         image = build(args, timestamp(args))
-        args.output.write_bytes(image)
+        write_image(args.output, image)
         if args.sign:
             sign(args.output, args.sign, args.name)
     except (InputError, OSError, ValueError) as error:
