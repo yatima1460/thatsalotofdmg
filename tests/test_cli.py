@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import stat
 import struct
 import subprocess
 import sys
@@ -222,6 +223,52 @@ def test_opened_file_extended_attributes_are_rejected(tmp_path: Path) -> None:
         cli.read_file("asset", asset)
 
 
+def test_output_symlink_is_replaced_without_clobbering_target(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    private = tmp_path / "private"
+    private.write_bytes(b"KEEP_THIS_FILE")
+    output = tmp_path / "out.dmg"
+    output.symlink_to(private)
+
+    result = run_cli(source, "-o", output, "--name", "Audit")
+
+    assert result.returncode == 0, result.stderr
+    assert private.read_bytes() == b"KEEP_THIS_FILE"
+    assert not output.is_symlink()
+    assert output.read_bytes()[-512:-508] == b"koly"
+
+
+def test_output_parent_symlink_is_rejected(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    private = tmp_path / "private"
+    private.mkdir()
+    target = private / "out.dmg"
+    target.write_bytes(b"KEEP_THIS_FILE")
+    linked_directory = tmp_path / "output"
+    linked_directory.symlink_to(private, target_is_directory=True)
+
+    result = run_cli(source, "-o", linked_directory / "out.dmg", "--name", "Audit")
+
+    assert result.returncode != 0
+    assert "symbolic links" in result.stderr
+    assert target.read_bytes() == b"KEEP_THIS_FILE"
+
+
+def test_existing_output_permissions_are_preserved(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    output = tmp_path / "out.dmg"
+    output.write_bytes(b"old")
+    output.chmod(0o600)
+
+    result = run_cli(source, "-o", output, "--name", "Audit")
+
+    assert result.returncode == 0, result.stderr
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+
+
 @macos
 def test_macos_system_tmp_alias_is_accepted() -> None:
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
@@ -234,3 +281,21 @@ def test_macos_system_tmp_alias_is_accepted() -> None:
 
         assert result.returncode == 0, result.stderr
         assert output.exists()
+
+
+def test_unsign_output_symlink_is_replaced_without_clobbering_target(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    image = tmp_path / "input.dmg"
+    assert run_cli(source, "-o", image, "--name", "Audit").returncode == 0
+    private = tmp_path / "private"
+    private.write_bytes(b"KEEP_THIS_FILE")
+    output = tmp_path / "out.dmg"
+    output.symlink_to(private)
+
+    result = run_cli("--unsign", image, "-o", output)
+
+    assert result.returncode == 0, result.stderr
+    assert private.read_bytes() == b"KEEP_THIS_FILE"
+    assert not output.is_symlink()
+    assert output.read_bytes() == image.read_bytes()
